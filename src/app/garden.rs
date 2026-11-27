@@ -612,11 +612,13 @@ impl App {
                 }
             }
             _ => {
+                let version = format!("yui {}", env!("CARGO_PKG_VERSION"));
                 let lines = [
-                    ("yui 0.1", pal.ink),
+                    (version.as_str(), pal.ink),
+                    ("\u{a9} 2026 saekq, free and open source under the mit license", pal.soft),
                     ("running locally on this computer, no server connected", pal.soft),
                     ("communities, people and messages here are a demo world", pal.soft),
-                    ("type: Supreme by Indian Type Foundry", pal.dim),
+                    ("type: Supreme by Indian Type Foundry (itf free font license)", pal.dim),
                     ("built in rust with its own renderer, no dependencies", pal.dim),
                 ];
                 for (line, c) in lines {

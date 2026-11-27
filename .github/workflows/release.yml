@@ -1,0 +1,116 @@
+# Builds Yui for Windows and Linux and publishes a GitHub release for the version in
+# Cargo.toml, once: when that version has no release yet. Runs on every push to main
+# (and by hand), so bumping the version is all a new release needs.
+#
+# The Supreme typeface may not be redistributed, so it is not in the repository: the
+# build fetches it from Fontshare, builds it into the program, and publishes only the
+# program itself.
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  check:
+    runs-on: ubuntu-latest
+    outputs:
+      version: ${{ steps.v.outputs.version }}
+      exists: ${{ steps.v.outputs.exists }}
+    steps:
+      - uses: actions/checkout@v4
+      - id: v
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          version=$(grep -m1 '^version' Cargo.toml | cut -d'"' -f2)
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          if gh release view "v$version" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+            echo "exists=true" >> "$GITHUB_OUTPUT"
+          else
+            echo "exists=false" >> "$GITHUB_OUTPUT"
+          fi
+
+  build:
+    needs: check
+    if: needs.check.outputs.exists == 'false'
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - os: windows-latest
+            target: windows-x64
+          - os: ubuntu-latest
+            target: linux-x64
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Fetch the Supreme typeface from Fontshare
+        shell: bash
+        run: |
+          curl -fsSL "https://api.fontshare.com/v2/fonts/download/supreme" -o supreme.zip
+          python -c "import zipfile; zipfile.ZipFile('supreme.zip').extractall('supreme')"
+          for style in Light Regular Medium Bold Italic; do
+            f=$(find supreme -name "Supreme-$style.ttf" | head -n 1)
+            if [ -z "$f" ]; then echo "Supreme-$style.ttf is not in the download"; exit 1; fi
+            cp "$f" assets/fonts/
+          done
+          rm -rf supreme supreme.zip
+
+      - name: Test
+        run: cargo test --release --locked
+
+      - name: Build
+        run: cargo build --release --locked
+
+      - name: Package (Windows)
+        if: runner.os == 'Windows'
+        shell: pwsh
+        run: |
+          $name = "yui-${{ needs.check.outputs.version }}-${{ matrix.target }}"
+          New-Item -ItemType Directory -Path "dist/$name" | Out-Null
+          Copy-Item target/release/yui.exe, README.md, LICENSE "dist/$name/"
+          Compress-Archive -Path "dist/$name" -DestinationPath "dist/$name.zip"
+
+      - name: Package (Linux)
+        if: runner.os == 'Linux'
+        run: |
+          name="yui-${{ needs.check.outputs.version }}-${{ matrix.target }}"
+          mkdir -p "dist/$name"
+          cp target/release/yui README.md LICENSE "dist/$name/"
+          tar -C dist -czf "dist/$name.tar.gz" "$name"
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: ${{ matrix.target }}
+          path: |
+            dist/*.zip
+            dist/*.tar.gz
+
+  release:
+    needs: [check, build]
+    if: false
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: dist
+          merge-multiple: true
+      - name: Publish
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          v="${{ needs.check.outputs.version }}"
+          cd dist && sha256sum * > SHA256SUMS.txt && cd ..
+          gh release create "v$v" dist/* \
+            --repo "$GITHUB_REPOSITORY" \
+            --target "$GITHUB_SHA" \
+            --title "Yui $v" \
+            --notes-file .github/RELEASE_NOTES.md
