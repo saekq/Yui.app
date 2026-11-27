@@ -19,13 +19,3 @@ AUTHORS OR COPYRIGHT HOLDERS BE LIABLE FOR ANY CLAIM, DAMAGES OR OTHER
 LIABILITY, WHETHER IN AN ACTION OF CONTRACT, TORT OR OTHERWISE, ARISING FROM,
 OUT OF OR IN CONNECTION WITH THE SOFTWARE OR THE USE OR OTHER DEALINGS IN THE
 SOFTWARE.
-
----------------------------------------------------------------------------
-
-Third-party material
-
-The Supreme typeface (Indian Type Foundry) is NOT covered by this license and
-is NOT included in this repository. It is free to download from Fontshare
-(https://www.fontshare.com/fonts/supreme) under the ITF Free Font License,
-which does not allow the font files to be redistributed. See README.md for
-where to put the files before building.
