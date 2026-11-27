@@ -1,0 +1,29 @@
+[package]
+name = "yui"
+version = "1.0.0"
+edition = "2021"
+rust-version = "1.77"
+description = "A calm, stippled digital terrarium for talking with people, built natively in Rust"
+license = "MIT"
+readme = "README.md"
+keywords = ["chat", "voice", "desktop", "opengl", "particles"]
+categories = ["gui"]
+
+# Yui is built on the Rust standard library only: no crates, no build scripts.
+# The window layer, OpenGL loader, renderer and font rasterizer are all in src/.
+[dependencies]
+
+[features]
+# Type-checks the Win32 platform layer on non-Windows hosts (`cargo check --features win32-typecheck`).
+win32-typecheck = []
+# Scripted input and screenshots for the test harness. Never part of a normal build.
+autotest = []
+
+[profile.dev]
+# Particle generation and text layout are heavy; keep debug builds smooth.
+opt-level = 2
+
+[profile.release]
+opt-level = 3
+lto = "thin"
+codegen-units = 1

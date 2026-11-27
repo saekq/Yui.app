@@ -1,0 +1,5 @@
+/target
+
+# Supreme by Indian Type Foundry may not be redistributed: download it from
+# Fontshare and place the five .ttf files in assets/fonts/ (see README.md).
+/assets/fonts/*.ttf
