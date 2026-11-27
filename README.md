@@ -10,7 +10,7 @@
 
 <br />
 
-<a href="https://github.com/saekq/Yui.app/releases/latest"><img src="https://img.shields.io/badge/download-v1.0.0-e8e8ee?style=for-the-badge&labelColor=121113" alt="Download Yui 1.0.0" /></a>
+<a href="https://github.com/saekq/Yui.app/releases/latest"><img src="https://img.shields.io/badge/download-v1.0.1-e8e8ee?style=for-the-badge&labelColor=121113" alt="Download Yui 1.0.1" /></a>
 
 <br />
 
@@ -66,6 +66,7 @@
 | 🧵 **The Weaver** | Your own automations, woven on a loom. No code. |
 | 📱 **Web Tether** | A temporary link for a phone on your own network. Nothing to install. |
 | 🕸️ **Dormant Vector Mode** | On a struggling GPU the world freezes into a still, quiet wireframe. |
+| 🪟 **Its own title bar** | Where you are on the left, your voice room in the middle, down to the tray on the right. No close button. |
 
 <br />
 

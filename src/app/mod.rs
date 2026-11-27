@@ -45,6 +45,7 @@ mod sphere;
 mod tend;
 mod tether_ui;
 mod thread;
+mod titlebar;
 mod vine;
 mod voice;
 mod weaver;
@@ -228,8 +229,13 @@ pub struct App {
     pub ui: Ui,
     /// The text size as shown: it eases to the setting instead of jumping.
     ts_now: Spring,
+    /// The world's size (device px): the window less Yui's own title bar.
     fb_w: u32,
     fb_h: u32,
+    /// The whole window's height, and the title bar's (0: the system draws a frame).
+    win_h: u32,
+    bar_px: u32,
+    custom_frame: bool,
     scale: f32,
     pub time: f32,
     // world
@@ -510,7 +516,12 @@ impl App {
         }
         self.ui.wants_frame = true;
     }
-    pub fn new(r: Renderer, host: &mut dyn Host, w: u32, h: u32, scale: f32) -> App {
+    pub fn new(mut r: Renderer, host: &mut dyn Host, w: u32, h: u32, scale: f32) -> App {
+        let custom_frame = host.custom_frame();
+        let bar_px = if custom_frame { (titlebar::BAR * scale).round() as u32 } else { 0 };
+        let win_h = h;
+        let h = h.saturating_sub(bar_px).max(1);
+        r.resize(w, h);
         let media_dir = persist::data_dir().join("media");
         // Who is here: someone who stayed signed in opens their world; otherwise the
         // garden sleeps (a world of nobody's, not saved) until someone signs in.
@@ -562,6 +573,9 @@ impl App {
             ui,
             fb_w: w,
             fb_h: h,
+            win_h,
+            bar_px,
+            custom_frame,
             scale,
             time: 0.0,
             tree: world::build_tree(&[BranchSpec { key: 1, weight: 0.5, subs: 1, dormant: false }], 1.0, 7, 0),
@@ -1069,24 +1083,28 @@ impl App {
 
     fn handle(&mut self, e: Event, host: &mut dyn Host) {
         let s = self.scale;
+        // the pointer in the world's terms: the title bar is above it
+        let bar = self.bar_px as f32;
         self.last_input = self.time;
         let inp = &mut self.ui.input;
         match e {
             Event::Resized { w, h, scale } => {
+                self.bar_px = if self.custom_frame { (titlebar::BAR * scale).round() as u32 } else { 0 };
+                self.win_h = h.max(1);
                 self.fb_w = w.max(1);
-                self.fb_h = h.max(1);
+                self.fb_h = h.saturating_sub(self.bar_px).max(1);
                 self.scale = scale;
                 self.r.resize(self.fb_w, self.fb_h);
                 let t = self.cam_target();
                 self.cam.snap(t);
             }
             Event::MouseMove { x, y } => {
-                inp.mouse = (x / s, y / s);
+                inp.mouse = (x / s, (y - bar) / s);
                 inp.mouse_in = true;
                 inp.moved = true;
             }
             Event::MouseDown { button, x, y } => {
-                inp.mouse = (x / s, y / s);
+                inp.mouse = (x / s, (y - bar) / s);
                 inp.mouse_in = true;
                 let i = button_index(button);
                 inp.down[i] = true;
@@ -1098,7 +1116,7 @@ impl App {
                 }
             }
             Event::MouseUp { button, x, y } => {
-                inp.mouse = (x / s, y / s);
+                inp.mouse = (x / s, (y - bar) / s);
                 let i = button_index(button);
                 inp.down[i] = false;
                 inp.released[i] = true;
@@ -2795,11 +2813,13 @@ impl App {
         self.update_regions(dt);
         self.update_gather(dt);
         self.tend_power(host, dt);
+        self.title_bar(host);
         let cursor = self.ui.end();
         host.set_cursor(cursor);
         self.r.sync_atlas(&mut self.ui.fonts.atlas);
         let frame = self.render_world(dt);
         self.r.render(&frame);
+        self.r.render_strip(&frame, self.win_h, self.bar_px);
         self.ui.inst = frame.ui;
         self.ui.batches = frame.batches;
         self.frame_ms = self.frame_ms * 0.9 + t0.elapsed().as_secs_f32() * 1000.0 * 0.1;
@@ -2894,8 +2914,8 @@ impl PlatformApp for App {
         let pace = self.render_frame(host, dt);
         if let Some(at) = self.autotest.as_mut() {
             if let Some(name) = at.pending_shot.take() {
-                let px = self.r.read_pixels();
-                at.save_ppm(&name, self.fb_w, self.fb_h, &px);
+                let px = self.r.read_pixels(self.win_h);
+                at.save_ppm(&name, self.fb_w, self.win_h, &px);
             }
             if at.done {
                 host.request_quit();

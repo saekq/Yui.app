@@ -56,6 +56,8 @@ pub struct Batch {
     pub clip: Option<[f32; 4]>,
     /// Blur a copy of everything drawn so far before this batch (for glass shapes).
     pub backdrop: bool,
+    /// Drawn into the strip above the world (the title bar), not into the world.
+    pub strip: bool,
 }
 
 #[derive(Clone, Copy, Debug)]
@@ -1365,6 +1367,51 @@ impl Renderer {
         true
     }
 
+    /// The strip above the world (Yui's title bar): the frame's batches marked for it,
+    /// drawn after the world into the top `strip_h` device px of a window `full_h` tall.
+    /// (The world itself was drawn into the rest: the renderer's own size.)
+    pub fn render_strip(&mut self, f: &FrameData, full_h: u32, strip_h: u32) {
+        if strip_h == 0 || f.ui.is_empty() || !f.batches.iter().any(|b| b.strip && b.end > b.start) {
+            return;
+        }
+        unsafe {
+            let gl = &self.gl;
+            let (w, h) = (self.w as f32, strip_h as f32);
+            gl.Viewport(0, full_h as i32 - strip_h as i32, self.w as i32, strip_h as i32);
+            gl.Disable(SCISSOR_TEST);
+            gl.Enable(BLEND);
+            gl.BlendFuncSeparate(SRC_ALPHA, ONE_MINUS_SRC_ALPHA, ONE, ONE_MINUS_SRC_ALPHA);
+            gl.UseProgram(self.ui.id);
+            gl.Uniform2f(self.ui.loc("u_res"), w, h);
+            gl.Uniform1i(self.ui.loc("u_atlas"), 0);
+            gl.Uniform1i(self.ui.loc("u_image"), 1);
+            gl.Uniform1i(self.ui.loc("u_blur"), 3);
+            gl.Uniform1f(self.ui.loc("u_gamma"), f.text_gamma);
+            gl.Uniform1f(self.ui.loc("u_sparse"), 0.0);
+            gl.Uniform4f(self.ui.loc("u_focus"), 0.0, 0.0, 0.0, 0.0);
+            gl.Uniform1f(self.ui.loc("u_focus_k"), 0.0);
+            gl.Uniform3f(self.ui.loc("u_pointer"), -1.0e4, -1.0e4, 0.0);
+            gl.ActiveTexture(TEXTURE0);
+            gl.BindTexture(TEXTURE_2D, self.atlas_tex);
+            gl.BindVertexArray(self.ui_buf.vao);
+            let stride = 64usize;
+            for b in f.batches.iter().filter(|b| b.strip && b.end > b.start) {
+                gl.ActiveTexture(TEXTURE0 + 1);
+                let tex = self.images.get(&b.image).map(|t| t.tex).unwrap_or(self.white_tex);
+                gl.BindTexture(TEXTURE_2D, tex);
+                gl.ActiveTexture(TEXTURE0);
+                gl.BindBuffer(ARRAY_BUFFER, self.ui_buf.vbo);
+                let base = b.start * stride;
+                for (i, loc) in [1u32, 2, 3, 4].iter().enumerate() {
+                    gl.VertexAttribPointer(*loc, 4, FLOAT, FALSE, stride as i32, (base + i * 16) as *const c_void);
+                }
+                gl.DrawArraysInstanced(TRIANGLE_STRIP, 0, 4, (b.end - b.start) as i32);
+            }
+            gl.BindVertexArray(0);
+            gl.Viewport(0, 0, self.w as i32, self.h as i32);
+        }
+    }
+
     pub fn render(&mut self, f: &FrameData) {
         unsafe {
             let gl = &self.gl;
@@ -1470,7 +1517,7 @@ impl Renderer {
                 let stride = 64usize;
                 let mut need_state = true;
                 for b in &f.batches {
-                    if b.end <= b.start {
+                    if b.end <= b.start || b.strip {
                         continue;
                     }
                     if b.backdrop && self.capture_backdrop() {
@@ -1539,9 +1586,10 @@ impl Renderer {
         }
     }
 
-    /// Read back the framebuffer as tightly packed RGB rows, top row first.
-    pub fn read_pixels(&self) -> Vec<u8> {
-        let (w, h) = (self.w as usize, self.h as usize);
+    /// Read back the window (`full_h` rows: the world and the strip above it) as
+    /// tightly packed RGB rows, top row first.
+    pub fn read_pixels(&self, full_h: u32) -> Vec<u8> {
+        let (w, h) = (self.w as usize, full_h.max(self.h) as usize);
         let mut buf = vec![0u8; w * h * 4];
         unsafe {
             self.gl.PixelStorei(PACK_ALIGNMENT, 1);

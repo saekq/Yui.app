@@ -251,6 +251,7 @@ pub struct Ui {
     pub batches: Vec<Batch>,
     cur_image: u64,
     cur_clip: Option<[f32; 4]>,
+    cur_strip: bool,
     clip_stack: Vec<Option<[f32; 4]>>,
     pub scale: f32,
     pub w: f32,
@@ -296,6 +297,7 @@ impl Ui {
             batches: Vec::new(),
             cur_image: 0,
             cur_clip: None,
+            cur_strip: false,
             clip_stack: Vec::new(),
             scale: 1.0,
             w: 1.0,
@@ -337,7 +339,8 @@ impl Ui {
         self.scale = scale;
         self.inst.clear();
         self.batches.clear();
-        self.batches.push(Batch { start: 0, end: 0, image: 0, clip: None, backdrop: false });
+        self.cur_strip = false;
+        self.batches.push(Batch { start: 0, end: 0, image: 0, clip: None, backdrop: false, strip: false });
         self.cur_image = 0;
         self.cur_clip = None;
         self.clip_stack.clear();
@@ -508,10 +511,11 @@ impl Ui {
             if b.start == n {
                 b.image = self.cur_image;
                 b.clip = self.cur_clip;
+                b.strip = self.cur_strip;
                 return;
             }
         }
-        self.batches.push(Batch { start: n, end: n, image: self.cur_image, clip: self.cur_clip, backdrop: false });
+        self.batches.push(Batch { start: n, end: n, image: self.cur_image, clip: self.cur_clip, backdrop: false, strip: self.cur_strip });
     }
 
     /// Everything drawn after this point can show a blurred copy of everything drawn
@@ -525,10 +529,18 @@ impl Ui {
                 b.image = self.cur_image;
                 b.clip = self.cur_clip;
                 b.backdrop = true;
+                b.strip = self.cur_strip;
                 return;
             }
         }
-        self.batches.push(Batch { start: n, end: n, image: self.cur_image, clip: self.cur_clip, backdrop: true });
+        self.batches.push(Batch { start: n, end: n, image: self.cur_image, clip: self.cur_clip, backdrop: true, strip: self.cur_strip });
+    }
+
+    /// What is drawn from here on goes into the strip above the world (the title bar),
+    /// in its own coordinates (0 at the strip's top), until this is turned off again.
+    pub fn set_strip(&mut self, on: bool) {
+        self.cur_strip = on;
+        self.new_batch();
     }
 
     pub fn push_clip(&mut self, r: Rect) {

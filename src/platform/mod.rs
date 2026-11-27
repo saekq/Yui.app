@@ -294,6 +294,20 @@ pub trait Host {
     fn renderer_info(&self) -> String {
         String::new()
     }
+    /// The window has no frame of its own: Yui draws its own title bar inside it.
+    fn custom_frame(&self) -> bool {
+        false
+    }
+    /// The title bar's height and the places in it that are buttons rather than for
+    /// dragging the window (device px from the window's top left: x, y, w, h).
+    fn set_caption(&mut self, _height: i32, _buttons: &[(i32, i32, i32, i32)]) {}
+    /// Hide the window into the system tray; its icon there brings it back.
+    fn minimize_to_tray(&mut self) {}
+    /// Maximized down to a window, or a window up to maximized.
+    fn toggle_maximize(&mut self) {}
+    fn is_maximized(&self) -> bool {
+        false
+    }
     fn request_quit(&mut self) {}
 }
 

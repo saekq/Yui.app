@@ -325,7 +325,60 @@ winapi!(User32, "user32.dll" {
     AdjustWindowRectExForDpi: fn(*mut RECT, DWORD, BOOL, DWORD, UINT) -> BOOL;
     SendMessageW: fn(HWND, UINT, WPARAM, LPARAM) -> LRESULT;
     CreateIconFromResourceEx: fn(*const u8, DWORD, BOOL, DWORD, i32, i32, UINT) -> HICON;
+    ScreenToClient: fn(HWND, *mut POINT) -> BOOL;
+    SetForegroundWindow: fn(HWND) -> BOOL;
+    GetSystemMetricsForDpi: fn(i32, UINT) -> i32;
 });
+
+/// The tray icon's messages to the window.
+const WM_TRAY: u32 = 0x8000 + 7;
+
+thread_local! {
+    /// Yui's own title bar: its height and the buttons in it (device px), for the hit
+    /// test that lets the rest of it drag the window.
+    static CAPTION: Cell<i32> = const { Cell::new(0) };
+    static CAPTION_BUTTONS: Cell<[(i32, i32, i32, i32); 4]> = const { Cell::new([(0, 0, 0, 0); 4]) };
+    /// The window is hidden in the tray; the icon shown there (made once).
+    static TRAY: Cell<bool> = const { Cell::new(false) };
+    static TRAY_ICON: Cell<HICON> = const { Cell::new(std::ptr::null_mut()) };
+}
+
+/// The tray icon for a window (Yui's icon at the small size).
+unsafe fn tray_data(api: &Api, hwnd: HWND) -> NOTIFYICONDATAW {
+    let mut d: NOTIFYICONDATAW = std::mem::zeroed();
+    d.size = std::mem::size_of::<NOTIFYICONDATAW>() as DWORD;
+    d.hwnd = hwnd;
+    d.id = 1;
+    d.flags = 0x1 | 0x2 | 0x4; // message, icon, tip
+    d.callback = WM_TRAY;
+    let mut icon = TRAY_ICON.with(|t| t.get());
+    if icon.is_null() {
+        let px = (16.0 * SCALE.with(|x| x.get()).max(1.0)).round() as u32;
+        if let (Some(create), Some(data)) = (api.user.CreateIconFromResourceEx, super::icon_entry(ICON, px)) {
+            icon = create(data.as_ptr(), data.len() as DWORD, 1, 0x0003_0000, px as i32, px as i32, 0);
+            TRAY_ICON.with(|t| t.set(icon));
+        }
+    }
+    d.icon = icon;
+    for (i, c) in "Yui".encode_utf16().enumerate() {
+        d.tip[i] = c;
+    }
+    d
+}
+
+/// Back out of the tray: the icon goes, the window comes up in front.
+unsafe fn leave_tray(api: &Api, hwnd: HWND) {
+    if TRAY.with(|t| t.replace(false)) {
+        if let Some(notify) = api.shell.as_ref().and_then(|s| s.Shell_NotifyIconW) {
+            let mut d = tray_data(api, hwnd);
+            notify(2, &mut d); // NIM_DELETE
+        }
+    }
+    (api.user.ShowWindow)(hwnd, 5); // SW_SHOW
+    if let Some(f) = api.user.SetForegroundWindow {
+        f(hwnd);
+    }
+}
 
 /// Yui's icon: 16 to 64 px as bitmaps and 256 px as PNG.
 const ICON: &[u8] = include_bytes!("../../assets/icon.ico");
@@ -364,7 +417,36 @@ winapi!(OpenGl32, "opengl32.dll" {
 winapi!(Dwm, "dwmapi.dll" {} optional {
     DwmSetWindowAttribute: fn(HWND, DWORD, *const c_void, DWORD) -> i32;
     DwmFlush: fn() -> i32;
+    DwmExtendFrameIntoClientArea: fn(HWND, *const MARGINS) -> i32;
 });
+
+#[repr(C)]
+struct MARGINS {
+    left: i32,
+    right: i32,
+    top: i32,
+    bottom: i32,
+}
+
+/// The system tray's icon data (NOTIFYICONDATAW, as Windows Vista and later know it).
+#[repr(C)]
+struct NOTIFYICONDATAW {
+    size: DWORD,
+    hwnd: HWND,
+    id: UINT,
+    flags: UINT,
+    callback: UINT,
+    icon: HICON,
+    tip: [u16; 128],
+    state: DWORD,
+    state_mask: DWORD,
+    info: [u16; 256],
+    version: UINT,
+    info_title: [u16; 64],
+    info_flags: DWORD,
+    guid: [u8; 16],
+    balloon_icon: HICON,
+}
 
 winapi!(Shell32, "shell32.dll" {} optional {
     DragAcceptFiles: fn(HWND, BOOL);
@@ -372,6 +454,7 @@ winapi!(Shell32, "shell32.dll" {} optional {
     DragQueryPoint: fn(HDROP, *mut POINT) -> BOOL;
     DragFinish: fn(HDROP);
     ShellExecuteW: fn(HWND, *const u16, *const u16, *const u16, *const u16, i32) -> HINSTANCE;
+    Shell_NotifyIconW: fn(DWORD, *mut NOTIFYICONDATAW) -> BOOL;
 });
 
 winapi!(Comdlg32, "comdlg32.dll" {} optional {
@@ -1526,6 +1609,44 @@ impl Win32Host {
 }
 
 impl Host for Win32Host {
+    fn custom_frame(&self) -> bool {
+        true
+    }
+    fn set_caption(&mut self, height: i32, buttons: &[(i32, i32, i32, i32)]) {
+        CAPTION.with(|c| c.set(height.max(0)));
+        let mut b = [(0, 0, 0, 0); 4];
+        for (i, r) in buttons.iter().take(4).enumerate() {
+            b[i] = *r;
+        }
+        CAPTION_BUTTONS.with(|c| c.set(b));
+    }
+    fn minimize_to_tray(&mut self) {
+        unsafe {
+            let api = &*self.api;
+            let added = match api.shell.as_ref().and_then(|s| s.Shell_NotifyIconW) {
+                Some(notify) if !TRAY.with(|t| t.get()) => {
+                    let mut d = tray_data(api, self.hwnd);
+                    let ok = notify(0, &mut d) != 0; // NIM_ADD
+                    TRAY.with(|t| t.set(ok));
+                    ok
+                }
+                Some(_) => true,
+                _ => false,
+            };
+            // with no tray to go to, down to the taskbar instead
+            (api.user.ShowWindow)(self.hwnd, if added { 0 } else { 6 });
+        }
+    }
+    fn toggle_maximize(&mut self) {
+        unsafe {
+            let api = &*self.api;
+            let zoomed = api.user.IsZoomed.map_or(false, |z| z(self.hwnd) != 0);
+            (api.user.ShowWindow)(self.hwnd, if zoomed { 9 } else { 3 });
+        }
+    }
+    fn is_maximized(&self) -> bool {
+        unsafe { (*self.api).user.IsZoomed.map_or(false, |z| z(self.hwnd) != 0) }
+    }
     fn global_binds_supported(&self) -> bool {
         true
     }
@@ -2577,12 +2698,86 @@ unsafe fn do_frame(st: &mut State) {
     BUSY.with(|b| b.set(false));
 }
 
+/// The frame Yui does without, answered before anything else in the window is set up,
+/// so the very first layout already has none: no system frame (maximized, inset by
+/// the edge Windows hangs past the screen), the edges resize, Yui's title bar drags and
+/// its buttons click, and the tray icon calls the window back.
+unsafe fn frame_msg(api: &Api, hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) -> Option<LRESULT> {
+    match msg {
+        // no frame: the whole window is Yui's (maximized, inset by the edge Windows
+        // hangs past the screen)
+        0x0083 if wp != 0 => {
+            if api.user.IsZoomed.map_or(false, |z| z(hwnd) != 0) {
+                let r = &mut *(lp as *mut RECT);
+                let dpi = (SCALE.with(|x| x.get()) * 96.0).round() as UINT;
+                let f = match api.user.GetSystemMetricsForDpi {
+                    Some(m) => m(32, dpi) + m(92, dpi),
+                    None => (8.0 * SCALE.with(|x| x.get())).round() as i32,
+                };
+                r.left += f;
+                r.top += f;
+                r.right -= f;
+                r.bottom -= f;
+            }
+            Some(0)
+        }
+        0x0086 => Some((api.user.DefWindowProcW)(hwnd, msg, wp, -1)), // WM_NCACTIVATE: nothing to paint
+        // where the pointer is: the edges resize, Yui's title bar drags, its buttons click
+        0x0084 => {
+            let bar = CAPTION.with(|c| c.get());
+            if bar > 0 {
+                let mut pt = POINT { x: (lp as usize & 0xffff) as u16 as i16 as i32, y: ((lp as usize >> 16) & 0xffff) as u16 as i16 as i32 };
+                if let Some(f) = api.user.ScreenToClient {
+                    f(hwnd, &mut pt);
+                }
+                let (w, h) = client_size(api, hwnd);
+                let (w, h) = (w as i32, h as i32);
+                if !api.user.IsZoomed.map_or(false, |z| z(hwnd) != 0) {
+                    let b = (6.0 * SCALE.with(|x| x.get())).round().max(4.0) as i32;
+                    let (l, r, t, d) = (pt.x < b, pt.x >= w - b, pt.y < b, pt.y >= h - b);
+                    let edge = match (l, r, t, d) {
+                        (true, _, true, _) => 13,
+                        (_, true, true, _) => 14,
+                        (true, _, _, true) => 16,
+                        (_, true, _, true) => 17,
+                        (true, ..) => 10,
+                        (_, true, ..) => 11,
+                        (_, _, true, _) => 12,
+                        (.., true) => 15,
+                        _ => 0,
+                    };
+                    if edge != 0 {
+                        return Some(edge);
+                    }
+                }
+                if (0..bar).contains(&pt.y) {
+                    let on_button = CAPTION_BUTTONS.with(|c| c.get()).iter().any(|&(x, y, bw, bh)| bw > 0 && pt.x >= x && pt.x < x + bw && pt.y >= y && pt.y < y + bh);
+                    return Some(if on_button { 1 } else { 2 }); // HTCLIENT, HTCAPTION
+                }
+                return Some(1);
+            }
+            None
+        }
+        WM_TRAY => {
+            let m = (lp as usize & 0xffff) as u32;
+            if m == 0x0202 || m == 0x0205 || m == 0x0203 {
+                leave_tray(api, hwnd);
+            }
+            Some(0)
+        }
+        _ => None,
+    }
+}
+
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM) -> LRESULT {
     let api = API.with(|a| a.get());
     if api.is_null() {
         return 0;
     }
     let api = &*api;
+    if let Some(r) = frame_msg(api, hwnd, msg, wp, lp) {
+        return r;
+    }
     if STATE.with(|s| s.get()).is_null() {
         return (api.user.DefWindowProcW)(hwnd, msg, wp, lp);
     }
@@ -2593,9 +2788,13 @@ unsafe extern "system" fn wndproc(hwnd: HWND, msg: UINT, wp: WPARAM, lp: LPARAM)
             return 0;
         }
         WM_DESTROY => {
+            if TRAY.with(|t| t.get()) {
+                leave_tray(api, hwnd);
+            }
             (api.user.PostQuitMessage)(0);
             return 0;
         }
+
         WM_ERASEBKGND => return 1,
         WM_PAINT => {
             (api.user.ValidateRect)(hwnd, std::ptr::null());
@@ -2905,6 +3104,12 @@ pub fn run(title: &str, make_app: impl FnOnce(GlLoader, &mut dyn Host, u32, u32,
             f(hwnd, 1);
         }
         set_icons(&api, hwnd, sys_dpi);
+        // No frame: Yui draws its own title bar. A sliver of DWM frame keeps the shadow
+        // (and Windows 11's rounded corners).
+        if let Some(ext) = api.dwm.as_ref().and_then(|d| d.DwmExtendFrameIntoClientArea) {
+            ext(hwnd, &MARGINS { left: 0, right: 0, top: 1, bottom: 0 });
+        }
+        (api.user.SetWindowPos)(hwnd, std::ptr::null_mut(), 0, 0, 0, 0, 0x20 | 0x2 | 0x1 | SWP_NOZORDER | SWP_NOACTIVATE);
 
         // OpenGL context.
         let hdc = (api.user.GetDC)(hwnd);

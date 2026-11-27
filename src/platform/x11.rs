@@ -264,6 +264,9 @@ impl TestMic {
 }
 
 impl Host for X11Host {
+    fn custom_frame(&self) -> bool {
+        cfg!(feature = "autotest")
+    }
     fn share_sources(&mut self) -> Vec<ShareSource> {
         vec![ShareSource::Screen, ShareSource::Window { id: 1, title: "test card".into() }]
     }
