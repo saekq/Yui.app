@@ -95,7 +95,6 @@ jobs:
 
   release:
     needs: [check, build]
-    if: false
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
